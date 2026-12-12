@@ -168,7 +168,7 @@ private:
 
     // top bar
     FlatButton prevPreset, nextPreset, presetLabel, abA, abB, saveButton;
-    juce::Rectangle<float> pillLime, pillPreset, pillHits, pillLatency, keyQ, keyE, designedTop;
+    juce::Rectangle<float> pillLime, pillPreset, pillHits, pillLatency, keyQ, keyE;
 
     // drum column
     std::array<std::unique_ptr<FlatButton>, numDrums> drumButtons;
