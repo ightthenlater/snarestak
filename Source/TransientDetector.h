@@ -27,7 +27,7 @@
 #include <limits>
 #include <vector>
 
-namespace snarestack
+namespace shellshok
 {
 
 struct Biquad
@@ -88,6 +88,9 @@ struct DetectorSettings
     // itself. Lower = stricter. Set to >= 40 to switch a check off.
     float kickRejectDb = 0.0f;
     float hatRejectDb  = 8.8f;
+    // Low drums only: where the drum's attack energy sits, as a multiple of the low cut.
+    // Used to correct the band filter's delay so onsets land on the original transient.
+    float timingFactor = 2.2f;
 };
 
 inline bool differs (float a, float b) noexcept { return std::abs (a - b) > 1.0e-6f; }
@@ -97,7 +100,7 @@ inline bool operator!= (const DetectorSettings& a, const DetectorSettings& b) no
     return differs (a.highpassHz, b.highpassHz) || differs (a.lowpassHz, b.lowpassHz)
         || differs (a.thresholdDb, b.thresholdDb) || differs (a.floorDb, b.floorDb)
         || differs (a.retriggerMs, b.retriggerMs) || differs (a.kickRejectDb, b.kickRejectDb)
-        || differs (a.hatRejectDb, b.hatRejectDb);
+        || differs (a.hatRejectDb, b.hatRejectDb) || differs (a.timingFactor, b.timingFactor);
 }
 
 struct Hit
@@ -113,7 +116,8 @@ class TransientDetector
 {
 public:
     static constexpr int peakSearchHops = 2;
-    static constexpr int historyHops    = 4; // hops kept; the reference skips the newest one
+    static constexpr int historyHops    = 4;  // hops in the short reference (skips the newest one)
+    static constexpr int maxHistoryHops = 24; // hops kept for the low-drum (one-period) reference
 
     void prepare (double sampleRate)
     {
@@ -151,7 +155,8 @@ public:
 
     void setSettings (const DetectorSettings& s)
     {
-        const bool filtersChanged = differs (s.highpassHz, settings.highpassHz) || differs (s.lowpassHz, settings.lowpassHz);
+        const bool filtersChanged = differs (s.highpassHz, settings.highpassHz) || differs (s.lowpassHz, settings.lowpassHz)
+                                 || differs (s.timingFactor, settings.timingFactor);
         settings = s;
         if (filtersChanged) updateFilters();
         updateRefractory();
@@ -165,7 +170,7 @@ public:
     int     getRejectedCount() const noexcept            { return rejectedCount; }
 
     // Upper bound on (time a hit is reported) - (hit's onset sample).
-    int getMaxReportDelay() const noexcept { return (peakSearchHops + 5) * hop; }
+    int getMaxReportDelay() const noexcept { return (peakSearchHops + 8) * hop; }
 
     // in:         mono input
     // monitorOut: optional, receives the band-filtered signal ("listen" mode)
@@ -183,7 +188,9 @@ public:
             ring[(size_t) (sampleCounter % ringSize)] = y;
             const float d = y - prevY; // first difference: emphasises the attack (stick, wires) over ringing body
             prevY = y;
-            attackEnergy += (double) d * d;
+            // Low drums (kick, toms) use the band signal itself: their attack lives in the low
+            // end, and the first difference would mostly measure bleed (snare wires, cymbals).
+            attackEnergy += periodHops > 0 ? (double) y * y : (double) d * d;
             energy += (double) y * y;
 
             const float lo = lowB.process (lowA.process (x));
@@ -228,6 +235,12 @@ private:
         double refEnergy = 0.0;
         for (int k = 1; k < historyHops; ++k) refEnergy += historyEnergy[k];
         refEnergy /= (historyHops - 1);
+        // Low drums (kick, toms): a 2 ms hop is shorter than one cycle of the drum's
+        // fundamental, so a ringing tail's hop energy swings with the waveform's phase and
+        // would look like new attacks. Compare against the loudest hop over the last full
+        // cycle instead.
+        for (int k = 1; k <= periodHops; ++k)
+            refEnergy = std::max (refEnergy, historyEnergy[k]);
         const float rise = (float) (10.0 * std::log10 (meanAttack / refEnergy));
 
         lastLevelDb = level;
@@ -256,7 +269,7 @@ private:
             peakHighDb = highLevel;
         }
 
-        for (int k = historyHops - 1; k > 0; --k) historyEnergy[k] = historyEnergy[k - 1];
+        for (int k = maxHistoryHops - 1; k > 0; --k) historyEnergy[k] = historyEnergy[k - 1];
         historyEnergy[0] = meanAttack;
 
         onHop (level, rise);
@@ -280,8 +293,6 @@ private:
 
         lastHitHop = onsetHop;
 
-        if (peakDb > loudestDb) loudestDb = peakDb;
-        const float rel = std::min (0.0f, peakDb - loudestDb);
 
         // Sample-accurate onset, from a 1 ms envelope of the attack signal (the
         // first-differenced band signal, which has a clean step at the stick impact
@@ -341,14 +352,39 @@ private:
         // a step through a boxcar of length N crosses fraction f after f*N samples
         int64_t onset = start + onsetIdx - (int64_t) std::lround (onsetFraction * envLen);
 
+        // Hit level, measured over a fixed window from the refined onset (not on the 2 ms hop
+        // grid, which would make the reading depend on where the hit fell within a hop).
+        float levelDb = peakDb;
+        {
+            const int64_t a = std::max (oldest, onset);
+            const int64_t b = std::min (sampleCounter, a + 2 * (int64_t) hop);
+            if (b > a)
+            {
+                double e = 0.0;
+                for (int64_t t = a; t < b; ++t)
+                {
+                    const float v = ring[(size_t) (t % ringSize)];
+                    e += (double) v * v;
+                }
+                levelDb = (float) (10.0 * std::log10 (e / (double) (b - a) + 1.0e-12));
+            }
+        }
+        if (levelDb > loudestDb) loudestDb = levelDb;
+        const float rel = std::min (0.0f, levelDb - loudestDb);
+
         onset -= (int64_t) std::lround (groupDelay);
         onset = std::max<int64_t> (0, onset);
 
-        onHit (Hit { onset, peakDb, rel, peakLowDb, peakHighDb });
+        onHit (Hit { onset, levelDb, rel, peakLowDb, peakHighDb });
     }
 
     void updateFilters()
     {
+        if (fs > 0.0 && hop > 0)
+        {
+            const double hp = std::max (20.0, (double) settings.highpassHz);
+            periodHops = hp < 100.0 ? std::min (maxHistoryHops - 1, (int) std::ceil (fs / hp / hop) + 1) : 0;
+        }
         if (fs <= 0.0) return;
         const double hpF = std::clamp ((double) settings.highpassHz, 20.0, fs * 0.4);
         const double lpF = std::clamp ((double) settings.lowpassHz, hpF * 1.5, fs * 0.45);
@@ -369,7 +405,14 @@ private:
         highD.setLowpass (fs, capF, 1.30656296);
 
         // group delay of the whole cascade at the band's geometric centre
-        const double fc = std::sqrt (hpF * lpF);
+        // where the drum's energy sits: low drums around twice the low cut, others mid-band
+        const double fc = periodHops > 0 ? std::min (lpF * 0.5, hpF * (double) settings.timingFactor) : std::sqrt (hpF * lpF);
+        // onset envelope: 1 ms normally; for low drums half a cycle of their range, so the
+        // envelope is smooth and onsets can't slip by half a cycle
+        if (periodHops > 0)
+            envLen = std::clamp ((int) std::lround (fs * 0.5 / fc), 4, hop * 4);
+        else
+            envLen = std::max (4, (int) std::lround (fs * envMs * 0.001));
         const double df = fc * 0.01;
         auto phaseAt = [&] (double f)
         {
@@ -379,7 +422,7 @@ private:
         while (dphi > Biquad::pi)  dphi -= 2.0 * Biquad::pi;
         while (dphi < -Biquad::pi) dphi += 2.0 * Biquad::pi;
         const double dw = 2.0 * Biquad::pi * (2.0 * df) / fs;
-        groupDelay = (float) std::clamp (-dphi / dw, 0.0, (double) hop);
+        groupDelay = (float) std::clamp (-dphi / dw, 0.0, (double) (3 * hop));
     }
 
     void updateRefractory()
@@ -404,7 +447,8 @@ public:
     double envMs = 1.0;           // onset envelope length (tunable for tests)
     float onsetFraction = 0.15f;  // how far up the rise counts as the onset
 private:
-    double historyEnergy[historyHops] {};
+    double historyEnergy[maxHistoryHops] {};
+    int periodHops = 0; // 0 = off (bands starting at 100 Hz and up)
     int64_t sampleCounter = 0, hopCounter = 0;
     int hopFill = 0;
     double energy = 0.0, attackEnergy = 0.0;
@@ -416,4 +460,4 @@ private:
     float lastLevelDb = -120.0f, lastRiseDb = 0.0f;
 };
 
-} // namespace snarestack
+} // namespace shellshok

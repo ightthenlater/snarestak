@@ -1,8 +1,9 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BuiltinSamples.h"
+#include "Factory.h"
 
-namespace snarestack
+namespace shellshok
 {
 
 juce::String slotParamId (int slot, const char* name)
@@ -10,15 +11,15 @@ juce::String slotParamId (int slot, const char* name)
     return "s" + juce::String (slot + 1) + name;
 }
 
-static const int defaultBuiltinForSlot[numSlots] = { 0, 1, 2, 3 };
-static const bool defaultOnForSlot[numSlots]     = { true, true, false, false };
-static const float defaultGainForSlot[numSlots]  = { 0.0f, -6.0f, -6.0f, -9.0f };
+static const bool  defaultOnForSlot[numSlots]   = { true, true, false, false };
+static const float defaultGainForSlot[numSlots] = { 0.0f, -6.0f, 0.0f, 0.0f };
 
 //==============================================================================
-juce::AudioProcessorValueTreeState::ParameterLayout SnareStackProcessor::createLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout ShellShokProcessor::createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
+    const auto& kick = getDrumPreset (0); // a fresh instance starts on the kick preset
 
     auto pct = [] (float v, int) { return String (juce::roundToInt (v)) + "%"; };
     auto db  = [] (float v, int) { return v <= -59.9f ? String ("Off") : String (v, 1) + " dB"; };
@@ -32,14 +33,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnareStackProcessor::createL
                                                            AudioParameterFloatAttributes().withStringFromValueFunction (toText)));
     };
 
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "drum", 1 }, "Drum",
+                                                        StringArray { "Kick", "Snare", "Rack Tom", "Floor Tom" }, 0));
+
     // detection
-    addFloat ("sens",    "Sensitivity",  { 0.0f, 100.0f, 0.1f }, 50.0f, pct);
-    addFloat ("floor",   "Floor",        { -70.0f, -10.0f, 0.1f }, -45.0f, [] (float v, int) { return String (v, 1) + " dB"; });
-    addFloat ("retrig",  "Retrigger",    { 10.0f, 200.0f, 0.1f, 0.6f }, 60.0f, ms);
-    addFloat ("hpf",     "Detect HPF",   { 40.0f, 1000.0f, 1.0f, 0.4f }, 150.0f, hz);
-    addFloat ("lpf",     "Detect LPF",   { 1500.0f, 16000.0f, 1.0f, 0.4f }, 6000.0f, hz);
-    addFloat ("kickrej", "Kick Reject",  { 0.0f, 100.0f, 0.1f }, 89.0f, pct);
-    addFloat ("hatrej",  "Hat Reject",   { 0.0f, 100.0f, 0.1f }, 40.0f, pct);
+    addFloat ("sens",    "Sensitivity",  { 0.0f, 100.0f, 0.1f }, kick.sens, pct);
+    addFloat ("floor",   "Floor",        { -70.0f, -10.0f, 0.1f }, kick.floorDb, [] (float v, int) { return String (v, 1) + " dB"; });
+    addFloat ("retrig",  "Retrigger",    { 10.0f, 200.0f, 0.1f, 0.6f }, kick.retrigMs, ms);
+    addFloat ("hpf",     "Detect HPF",   { 40.0f, 1000.0f, 1.0f, 0.4f }, kick.hpfHz, hz);
+    addFloat ("lpf",     "Detect LPF",   { 1500.0f, 16000.0f, 1.0f, 0.4f }, kick.lpfHz, hz);
+    addFloat ("kickrej", "Kick Reject",  { 0.0f, 100.0f, 0.1f }, kick.kickRejPct, pct);
+    addFloat ("hatrej",  "Hat Reject",   { 0.0f, 100.0f, 0.1f }, kick.hatRejPct, pct);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "listen", 1 }, "Listen to Detector", false));
 
     // mix
@@ -47,17 +51,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnareStackProcessor::createL
     addFloat ("dry",   "Original", { -60.0f, 6.0f, 0.1f, 2.0f }, 0.0f, db);
     addFloat ("wet",   "Samples",  { -60.0f, 6.0f, 0.1f, 2.0f }, -3.0f, db);
     addFloat ("align", "Align",    { -5.0f, 5.0f, 0.01f }, 0.0f, ms);
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "midinote", 1 }, "MIDI Note", 0, 127, 38));
+    addFloat ("drive", "Drive",    { 0.0f, 100.0f, 0.1f }, 0.0f, pct);
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "midinote", 1 }, "MIDI Note", 0, 127, kick.midiNote));
 
     // sample slots
     for (int s = 0; s < numSlots; ++s)
     {
-        const String n = "Layer " + String (s + 1) + " ";
+        const String n = "Layer " + String::charToString ((juce_wchar) ('A' + s)) + " ";
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { slotParamId (s, "on"), 1 }, n + "On", defaultOnForSlot[s]));
-        addFloat (slotParamId (s, "gain"),  n + "Level", { -36.0f, 12.0f, 0.1f }, defaultGainForSlot[s],
+        addFloat (slotParamId (s, "gain"),  n + "Level", { -36.0f, 12.0f, 0.1f }, s == 1 ? kick.roomGainDb : defaultGainForSlot[s],
                   [] (float v, int) { return String (v, 1) + " dB"; });
         addFloat (slotParamId (s, "pitch"), n + "Pitch", { -12.0f, 12.0f, 0.01f }, 0.0f,
-                  [] (float v, int) { return (v > 0 ? "+" : "") + String (v, 1) + " st"; });
+                  [] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " st"; });
         addFloat (slotParamId (s, "pan"),   n + "Pan",   { -100.0f, 100.0f, 0.1f }, 0.0f,
                   [] (float v, int) { return std::abs (v) < 0.5f ? String ("C") : (v < 0 ? "L" : "R") + String (juce::roundToInt (std::abs (v))); });
         addFloat (slotParamId (s, "len"),   n + "Length", { 5.0f, 100.0f, 0.1f }, 100.0f, pct);
@@ -66,11 +71,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout SnareStackProcessor::createL
 }
 
 //==============================================================================
-SnareStackProcessor::SnareStackProcessor()
+ShellShokProcessor::ShellShokProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "SnareStack", createLayout())
+      apvts (*this, nullptr, "ShellShok", createLayout())
 {
     formatManager.registerBasicFormats();
 
@@ -85,8 +90,10 @@ SnareStackProcessor::SnareStackProcessor()
     pDry      = apvts.getRawParameterValue ("dry");
     pWet      = apvts.getRawParameterValue ("wet");
     pAlign    = apvts.getRawParameterValue ("align");
+    pDrive    = apvts.getRawParameterValue ("drive");
     pListen   = apvts.getRawParameterValue ("listen");
     pMidiNote = apvts.getRawParameterValue ("midinote");
+    pDrum     = apvts.getRawParameterValue ("drum");
     for (int s = 0; s < numSlots; ++s)
     {
         pOn[(size_t) s]    = apvts.getRawParameterValue (slotParamId (s, "on"));
@@ -95,13 +102,20 @@ SnareStackProcessor::SnareStackProcessor()
         pPan[(size_t) s]   = apvts.getRawParameterValue (slotParamId (s, "pan"));
         pLen[(size_t) s]   = apvts.getRawParameterValue (slotParamId (s, "len"));
     }
+    for (auto& v : velHistory) v.store (0);
+    for (auto& p : outPeak) p.store (0.0f);
 
     detector.prepare (currentRate);
-    for (int s = 0; s < numSlots; ++s)
-        loadBuiltin (s, defaultBuiltinForSlot[s]);
+    learnDetector.prepare (currentRate);
+
+    // parameter defaults already match the kick preset; load its samples
+    loadFactory (0, 0, false);
+    loadFactory (1, 0, true);
+    clearSlot (2);
+    clearSlot (3);
 }
 
-bool SnareStackProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool ShellShokProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto in  = layouts.getMainInputChannelSet();
     const auto out = layouts.getMainOutputChannelSet();
@@ -111,10 +125,11 @@ bool SnareStackProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 }
 
 //==============================================================================
-void SnareStackProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void ShellShokProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentRate = sampleRate;
     detector.prepare (sampleRate);
+    learnDetector.prepare (sampleRate);
     lastSettings = readDetectorSettings();
     detector.setSettings (lastSettings);
 
@@ -142,13 +157,13 @@ void SnareStackProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     numMidiEvents = 0;
     displayFifo.reset();
 
-    // re-render every sample at the new rate
+    // re-render every sample at the new rate (synthesized ones are regenerated at it)
     for (int s = 0; s < numSlots; ++s)
     {
         const auto src = getSlotSource (s);
-        if (src.startsWith ("builtin:"))
+        if (src.startsWith ("factory:") || src.startsWith ("synth:"))
         {
-            loadBuiltin (s, src.fromFirstOccurrenceOf ("builtin:", false, false).getIntValue());
+            loadFromSource (s, src);
         }
         else
         {
@@ -160,7 +175,7 @@ void SnareStackProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
 }
 
-DetectorSettings SnareStackProcessor::readDetectorSettings() const
+DetectorSettings ShellShokProcessor::readDetectorSettings() const
 {
     DetectorSettings s;
     s.thresholdDb  = sensitivityToThresholdDb (pSens->load());
@@ -170,11 +185,12 @@ DetectorSettings SnareStackProcessor::readDetectorSettings() const
     s.lowpassHz    = pLpf->load();
     s.kickRejectDb = rejectToMarginDb (pKickRej->load());
     s.hatRejectDb  = rejectToMarginDb (pHatRej->load());
+    s.timingFactor = getDrumPreset (getCurrentDrum()).timingFactor;
     return s;
 }
 
 //==============================================================================
-void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void ShellShokProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -222,11 +238,34 @@ void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         else           buffer.clear (ch, 0, n);
     }
 
-    const int64_t blockStart  = detector.getSamplesProcessed();
+    // Learn: a very sensitive second detector collects every candidate hit's level
+    if (learnState.load() == 1)
+    {
+        if (learnResetPending.exchange (false))
+        {
+            auto ls = lastSettings;
+            ls.thresholdDb = 6.0f;
+            ls.floorDb = -70.0f;
+            learnDetector.setSettings (ls);
+            learnDetector.reset();
+        }
+        learnDetector.process (m, n, [&] (const Hit& h)
+        {
+            const int c = learnCount.load();
+            if (c < (int) learnPeaks.size())
+            {
+                learnPeaks[(size_t) c] = h.peakDb;
+                learnCount.store (c + 1);
+            }
+        });
+        if (learnRemaining.fetch_sub (n) - n <= 0)
+            learnState.store (2);
+    }
+
+    const int64_t blockStart   = detector.getSamplesProcessed();
     const int     alignSamples = (int) std::lround (pAlign->load() * 0.001 * currentRate);
     const int     midiNote     = juce::jlimit (0, 127, (int) pMidiNote->load());
 
-    // MIDI notes that are due this block, collected while detecting
     struct MidiHit { int64_t time; int velocity; };
     std::array<MidiHit, 16> midiHits {};
     int numMidiHits = 0;
@@ -244,6 +283,11 @@ void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 midiHits[(size_t) numMidiHits++] = { h.sample + latency, vel };
 
             pendingHitDb = h.relativeDb;
+            lastPeakDb.store (h.peakDb);
+            lastVelocity.store (vel);
+            const int w = velWrite.load();
+            velHistory[(size_t) (w & 15)].store (vel);
+            velWrite.store (w + 1);
             hitCount.fetch_add (1);
         },
         [&] (float levelDb, float)
@@ -301,6 +345,18 @@ void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
     renderVoices (wet, n);
 
+    // drive: soft saturation on the samples only (unity gain for quiet signals)
+    if (const float drive = pDrive->load() * 0.01f; drive > 0.001f)
+    {
+        const float k = 1.0f + 9.0f * drive;
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* w = wet.getWritePointer (ch);
+            for (int i = 0; i < n; ++i)
+                w[i] = std::tanh (k * w[i]) / k * (1.0f + drive);
+        }
+    }
+
     // mix
     const bool listen = pListen->load() > 0.5f;
     dryGain.setTargetValue (juce::Decibels::decibelsToGain (pDry->load(), -59.9f));
@@ -335,6 +391,16 @@ void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    // output meter (UI takes and resets the peak)
+    for (int ch = 0; ch < std::min (numOut, 2); ++ch)
+    {
+        const float pk = buffer.getMagnitude (ch, 0, n);
+        float prev = outPeak[(size_t) ch].load();
+        while (pk > prev && ! outPeak[(size_t) ch].compare_exchange_weak (prev, pk)) {}
+    }
+    if (numOut == 1)
+        outPeak[1].store (outPeak[0].load());
+
     // MIDI out: one note per hit on channel 10 (GM drums), lined up with the delayed original
     for (int i = 0; i < numMidiHits; ++i)
     {
@@ -366,7 +432,7 @@ void SnareStackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 }
 
-void SnareStackProcessor::startVoices (int offset, float hitRelativeDb)
+void ShellShokProcessor::startVoices (int offset, float hitRelativeDb)
 {
     const float dyn = pDyn->load() * 0.01f;
     const float hitGain = juce::Decibels::decibelsToGain (std::max (-48.0f, hitRelativeDb * dyn));
@@ -403,7 +469,7 @@ void SnareStackProcessor::startVoices (int offset, float hitRelativeDb)
     }
 }
 
-void SnareStackProcessor::renderVoices (juce::AudioBuffer<float>& out, int numSamples)
+void ShellShokProcessor::renderVoices (juce::AudioBuffer<float>& out, int numSamples)
 {
     float* outL = out.getWritePointer (0);
     float* outR = out.getWritePointer (1);
@@ -446,7 +512,7 @@ void SnareStackProcessor::renderVoices (juce::AudioBuffer<float>& out, int numSa
     }
 }
 
-int SnareStackProcessor::readDisplay (DisplayPoint* dest, int maxPoints)
+int ShellShokProcessor::readDisplay (DisplayPoint* dest, int maxPoints)
 {
     const auto scope = displayFifo.read (std::min (maxPoints, displayFifo.getNumReady()));
     int k = 0;
@@ -455,10 +521,105 @@ int SnareStackProcessor::readDisplay (DisplayPoint* dest, int maxPoints)
     return k;
 }
 
+void ShellShokProcessor::getVelocityHistory (int* dest16) const
+{
+    const int w = velWrite.load();
+    for (int i = 0; i < 16; ++i)
+        dest16[i] = velHistory[(size_t) ((w + i) & 15)].load();
+}
+
+//==============================================================================
+// Drum presets
+
+void ShellShokProcessor::setParam (const juce::String& id, float value)
+{
+    if (auto* p = apvts.getParameter (id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+        p->endChangeGesture();
+    }
+}
+
+int ShellShokProcessor::getCurrentDrum() const
+{
+    return juce::jlimit (0, numDrums - 1, (int) std::lround (pDrum->load()));
+}
+
+void ShellShokProcessor::applyDrumPreset (int drumIndex)
+{
+    drumIndex = juce::jlimit (0, numDrums - 1, drumIndex);
+    const auto& p = getDrumPreset (drumIndex);
+
+    setParam ("drum", (float) drumIndex);
+    setParam ("sens", p.sens);
+    setParam ("floor", p.floorDb);
+    setParam ("retrig", p.retrigMs);
+    setParam ("hpf", p.hpfHz);
+    setParam ("lpf", p.lpfHz);
+    setParam ("kickrej", p.kickRejPct);
+    setParam ("hatrej", p.hatRejPct);
+    setParam ("midinote", (float) p.midiNote);
+
+    loadFactory (0, drumIndex, false);
+    loadFactory (1, drumIndex, true);
+    const float gains[numSlots] = { 0.0f, p.roomGainDb, 0.0f, 0.0f };
+    for (int s = 0; s < numSlots; ++s)
+    {
+        setParam (slotParamId (s, "on"), s < 2 ? 1.0f : 0.0f);
+        setParam (slotParamId (s, "gain"), gains[s]);
+        setParam (slotParamId (s, "pitch"), 0.0f);
+        setParam (slotParamId (s, "pan"), 0.0f);
+        setParam (slotParamId (s, "len"), 100.0f);
+    }
+
+    presetName = p.name;
+    presetVersion.fetch_add (1);
+}
+
+//==============================================================================
+// Learn
+
+void ShellShokProcessor::startLearn (double seconds)
+{
+    learnCount.store (0);
+    const auto total = (int64_t) (seconds * currentRate);
+    learnTotal.store (std::max<int64_t> (1, total));
+    learnRemaining.store (total);
+    learnResetPending.store (true);
+    learnState.store (1);
+}
+
+float ShellShokProcessor::getLearnProgress() const noexcept
+{
+    if (learnState.load() != 1) return 0.0f;
+    return juce::jlimit (0.0f, 1.0f, 1.0f - (float) learnRemaining.load() / (float) learnTotal.load());
+}
+
+juce::String ShellShokProcessor::pollLearn()
+{
+    if (learnState.load() != 2) return {};
+    learnState.store (0);
+
+    const int count = std::min (learnCount.load(), (int) learnPeaks.size());
+    if (count < 3)
+        return "HEARD < 3 HITS - PLAY LOUDER OR LONGER";
+
+    std::vector<float> peaks (learnPeaks.begin(), learnPeaks.begin() + count);
+    std::sort (peaks.begin(), peaks.end(), std::greater<float>());
+    // the loud half of what was heard are the real hits; bleed and ghost-level stuff sits below
+    const int loud = std::max (1, count / 2);
+    const float median = peaks[(size_t) (loud / 2)];
+    const float floorDb = juce::jlimit (-70.0f, -10.0f, median - 24.0f);
+    setParam ("floor", floorDb);
+    presetVersion.fetch_add (1);
+    return "FLOOR SET " + juce::String (juce::roundToInt (floorDb)) + " DB";
+}
+
 //==============================================================================
 // Samples
 
-void SnareStackProcessor::prepareSample (SampleData& d) const
+void ShellShokProcessor::prepareSample (SampleData& d) const
 {
     const int inLen = d.original.getNumSamples();
     if (inLen == 0)
@@ -502,7 +663,37 @@ void SnareStackProcessor::prepareSample (SampleData& d) const
     }
 }
 
-void SnareStackProcessor::installSample (int s, std::unique_ptr<SampleData> data)
+std::unique_ptr<SampleData> ShellShokProcessor::makeSample (juce::AudioBuffer<float> stereo, double rate, bool trimAndNormalize)
+{
+    auto d = std::make_unique<SampleData>();
+    d->originalRate = rate;
+    const int len = stereo.getNumSamples();
+    if (trimAndNormalize && len > 0)
+    {
+        // trim leading silence so the transient lands right on the hit, and normalize
+        const float peak = std::max (stereo.getMagnitude (0, 0, len), stereo.getMagnitude (1, 0, len));
+        if (peak > 0.0f)
+        {
+            int start = 0;
+            const float gate = peak * 0.01f; // -40 dB
+            while (start < len - 1 && std::abs (stereo.getSample (0, start)) < gate && std::abs (stereo.getSample (1, start)) < gate)
+                ++start;
+            start = std::max (0, start - 8);
+            d->original.setSize (2, len - start);
+            for (int ch = 0; ch < 2; ++ch)
+                d->original.copyFrom (ch, 0, stereo, ch, start, len - start);
+            d->original.applyGain (juce::Decibels::decibelsToGain (-1.0f) / peak);
+        }
+    }
+    else
+    {
+        d->original = std::move (stereo);
+    }
+    prepareSample (*d);
+    return d;
+}
+
+void ShellShokProcessor::installSample (int s, std::unique_ptr<SampleData> data)
 {
     auto& slot = slots[(size_t) s];
     {
@@ -514,25 +705,42 @@ void SnareStackProcessor::installSample (int s, std::unique_ptr<SampleData> data
     slotsVersion.fetch_add (1);
 }
 
-void SnareStackProcessor::loadBuiltin (int s, int builtinIndex)
+void ShellShokProcessor::loadFactory (int s, int drumIndex, bool room)
 {
-    auto d = std::make_unique<SampleData>();
-    d->name = getBuiltinName (builtinIndex);
-    d->source = "builtin:" + juce::String (builtinIndex);
-    d->original = makeBuiltinSnare (builtinIndex, currentRate);
-    d->originalRate = currentRate;
-    prepareSample (*d);
+    auto fs = getFactorySample (drumIndex, room, currentRate, formatManager);
+    // recorded room mics keep their natural pre-delay, so only trim close mics
+    auto d = makeSample (std::move (fs.audio), fs.sampleRate, fs.isRecorded && ! room);
+    d->name = juce::String (getDrumPreset (drumIndex).name) + (room ? " ROOM" : " CLOSE");
+    d->tag = fs.isRecorded ? (room ? "FACTORY - ROOM" : "FACTORY - CLOSE") : (room ? "SYNTH - ROOM" : "SYNTH - CLOSE");
+    d->source = "factory:" + juce::String (getDrumPreset (drumIndex).id) + (room ? ":room" : ":close");
     installSample (s, std::move (d));
 }
 
-void SnareStackProcessor::clearSlot (int s)
+void ShellShokProcessor::loadSynthSnare (int s, int index)
 {
-    auto d = std::make_unique<SampleData>();
-    d->name = "Empty";
+    auto d = makeSample (makeSynthSnare (index, currentRate), currentRate, false);
+    d->name = "SYNTH " + getSynthSnareName (index).toUpperCase();
+    d->tag = "SYNTH SNARE";
+    d->source = "synth:" + juce::String (index);
     installSample (s, std::move (d));
 }
 
-bool SnareStackProcessor::loadSampleFile (int s, const juce::File& file, juce::String& error)
+void ShellShokProcessor::clearSlot (int s)
+{
+    auto d = std::make_unique<SampleData>();
+    d->name = "EMPTY SLOT";
+    d->tag = "DROP A WAV";
+    installSample (s, std::move (d));
+}
+
+int ShellShokProcessor::firstEmptySlot()
+{
+    for (int s = 0; s < numSlots; ++s)
+        if (! slotHasAudio (s)) return s;
+    return -1;
+}
+
+bool ShellShokProcessor::loadSampleFile (int s, const juce::File& file, juce::String& error)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
     if (reader == nullptr)
@@ -556,40 +764,33 @@ bool SnareStackProcessor::loadSampleFile (int s, const juce::File& file, juce::S
     juce::AudioBuffer<float> stereo (2, len);
     stereo.copyFrom (0, 0, tmp, 0, 0, len);
     stereo.copyFrom (1, 0, tmp, fileChans > 1 ? 1 : 0, 0, len);
-
-    // Trim leading silence so the sample's transient starts right on the hit,
-    // and normalize so layers are easy to balance.
-    const float peak = std::max (stereo.getMagnitude (0, 0, len), stereo.getMagnitude (1, 0, len));
-    if (peak <= 0.0f)
+    if (std::max (stereo.getMagnitude (0, 0, len), stereo.getMagnitude (1, 0, len)) <= 0.0f)
     {
         error = file.getFileName() + " is silent.";
         return false;
     }
-    int start = 0;
-    const float gate = peak * 0.01f; // -40 dB
-    while (start < len - 1 && std::abs (stereo.getSample (0, start)) < gate && std::abs (stereo.getSample (1, start)) < gate)
-        ++start;
-    start = std::max (0, start - 8);
 
-    auto d = std::make_unique<SampleData>();
+    auto d = makeSample (std::move (stereo), reader->sampleRate, true);
     d->name = file.getFileNameWithoutExtension();
+    d->tag = "YOUR SAMPLE";
     d->source = file.getFullPathName();
-    d->originalRate = reader->sampleRate;
-    d->original.setSize (2, len - start);
-    for (int ch = 0; ch < 2; ++ch)
-        d->original.copyFrom (ch, 0, stereo, ch, start, len - start);
-    d->original.applyGain (juce::Decibels::decibelsToGain (-1.0f) / peak);
-
-    prepareSample (*d);
     installSample (s, std::move (d));
     return true;
 }
 
-void SnareStackProcessor::loadFromSource (int s, const juce::String& source)
+void ShellShokProcessor::loadFromSource (int s, const juce::String& source)
 {
-    if (source.startsWith ("builtin:"))
+    if (source.startsWith ("factory:"))
     {
-        loadBuiltin (s, source.fromFirstOccurrenceOf ("builtin:", false, false).getIntValue());
+        const auto parts = juce::StringArray::fromTokens (source, ":", "");
+        int drumIndex = 0;
+        for (int d = 0; d < numDrums; ++d)
+            if (parts[1] == getDrumPreset (d).id) drumIndex = d;
+        loadFactory (s, drumIndex, parts[2] == "room");
+    }
+    else if (source.startsWith ("synth:"))
+    {
+        loadSynthSnare (s, source.fromFirstOccurrenceOf ("synth:", false, false).getIntValue());
     }
     else if (source.isEmpty())
     {
@@ -603,28 +804,43 @@ void SnareStackProcessor::loadFromSource (int s, const juce::String& source)
         {
             // keep the reference so re-saving the project doesn't lose it
             auto d = std::make_unique<SampleData>();
-            d->name = "Missing: " + f.getFileName();
+            d->name = "MISSING: " + f.getFileName();
+            d->tag = "RELOAD THIS FILE";
             d->source = source;
             installSample (s, std::move (d));
         }
     }
 }
 
-juce::String SnareStackProcessor::getSlotName (int s)
+juce::String ShellShokProcessor::getSlotName (int s)
 {
     auto& slot = slots[(size_t) s];
     const juce::SpinLock::ScopedLockType lock (slot.lock);
-    return slot.data != nullptr ? slot.data->name : juce::String ("Empty");
+    return slot.data != nullptr ? slot.data->name : juce::String ("EMPTY SLOT");
 }
 
-juce::String SnareStackProcessor::getSlotSource (int s)
+juce::String ShellShokProcessor::getSlotTag (int s)
+{
+    auto& slot = slots[(size_t) s];
+    const juce::SpinLock::ScopedLockType lock (slot.lock);
+    return slot.data != nullptr ? slot.data->tag : juce::String ("DROP A WAV");
+}
+
+juce::String ShellShokProcessor::getSlotSource (int s)
 {
     auto& slot = slots[(size_t) s];
     const juce::SpinLock::ScopedLockType lock (slot.lock);
     return slot.data != nullptr ? slot.data->source : juce::String();
 }
 
-std::vector<float> SnareStackProcessor::getSlotPeaks (int s)
+bool ShellShokProcessor::slotHasAudio (int s)
+{
+    auto& slot = slots[(size_t) s];
+    const juce::SpinLock::ScopedLockType lock (slot.lock);
+    return slot.data != nullptr && slot.data->playback.getNumSamples() > 1;
+}
+
+std::vector<float> ShellShokProcessor::getSlotPeaks (int s)
 {
     auto& slot = slots[(size_t) s];
     const juce::SpinLock::ScopedLockType lock (slot.lock);
@@ -632,44 +848,94 @@ std::vector<float> SnareStackProcessor::getSlotPeaks (int s)
 }
 
 //==============================================================================
-// State
+// State, A/B, user presets
 
-void SnareStackProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree ShellShokProcessor::getStateTree()
 {
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("SLOTS"), nullptr);
     juce::ValueTree slotTree ("SLOTS");
     for (int s = 0; s < numSlots; ++s)
         slotTree.setProperty ("src" + juce::String (s), getSlotSource (s), nullptr);
+    slotTree.setProperty ("preset", presetName, nullptr);
     state.appendChild (slotTree, nullptr);
-
-    if (auto xml = state.createXml())
-        copyXmlToBinary (*xml, destData);
+    return state;
 }
 
-void SnareStackProcessor::setStateInformation (const void* data, int sizeInBytes)
+void ShellShokProcessor::setStateTree (const juce::ValueTree& source)
 {
-    auto xml = getXmlFromBinary (data, sizeInBytes);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
-
-    auto tree = juce::ValueTree::fromXml (*xml);
+    if (! source.hasType (apvts.state.getType())) return;
+    auto tree = source.createCopy();
     const auto slotTree = tree.getChildWithName ("SLOTS").createCopy();
     tree.removeChild (tree.getChildWithName ("SLOTS"), nullptr);
     apvts.replaceState (tree);
 
     if (slotTree.isValid())
+    {
         for (int s = 0; s < numSlots; ++s)
             loadFromSource (s, slotTree.getProperty ("src" + juce::String (s)).toString());
+        presetName = slotTree.getProperty ("preset", getDrumPreset (getCurrentDrum()).name).toString();
+    }
+    presetVersion.fetch_add (1);
 }
 
-juce::AudioProcessorEditor* SnareStackProcessor::createEditor()
+void ShellShokProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    return new SnareStackEditor (*this);
+    if (auto xml = getStateTree().createXml())
+        copyXmlToBinary (*xml, destData);
 }
 
-} // namespace snarestack
+void ShellShokProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        setStateTree (juce::ValueTree::fromXml (*xml));
+}
+
+void ShellShokProcessor::switchAB (int target)
+{
+    target = juce::jlimit (0, 1, target);
+    if (target == activeAB) return;
+    abSnapshots[activeAB] = getStateTree();
+    if (abSnapshots[target].isValid())
+        setStateTree (abSnapshots[target]);
+    activeAB = target;
+    presetVersion.fetch_add (1);
+}
+
+juce::File ShellShokProcessor::getUserPresetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+               .getChildFile ("Later Works").getChildFile ("shellShoK").getChildFile ("Presets");
+}
+
+bool ShellShokProcessor::saveUserPreset (const juce::File& file)
+{
+    auto xml = getStateTree().createXml();
+    if (xml == nullptr) return false;
+    file.getParentDirectory().createDirectory();
+    if (! xml->writeTo (file)) return false;
+    presetName = file.getFileNameWithoutExtension().toUpperCase();
+    presetVersion.fetch_add (1);
+    return true;
+}
+
+bool ShellShokProcessor::loadUserPreset (const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr) return false;
+    setStateTree (juce::ValueTree::fromXml (*xml));
+    presetName = file.getFileNameWithoutExtension().toUpperCase();
+    return true;
+}
+
+juce::AudioProcessorEditor* ShellShokProcessor::createEditor()
+{
+    return new ShellShokEditor (*this);
+}
+
+} // namespace shellshok
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new snarestack::SnareStackProcessor();
+    return new shellshok::ShellShokProcessor();
 }

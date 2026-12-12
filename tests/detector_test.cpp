@@ -12,7 +12,7 @@
 #include <random>
 #include <vector>
 
-using namespace snarestack;
+using namespace shellshok;
 
 struct Truth { int64_t sample; float amp; bool ghost; bool onKick = false; };
 
