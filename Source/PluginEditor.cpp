@@ -706,12 +706,12 @@ void Content::resized()
     pillHits = { pillPreset.getRight(), 9.0f, 78.0f, 38.0f };
     pillLatency = { pillHits.getRight() + 1.0f, 9.0f, 86.0f, 38.0f };
 
-    designedTop = { 988.0f, 10.0f, 96.0f, 36.0f };
-    keyE = { 966.0f, 20.0f, 16.0f, 16.0f };
-    saveButton.setBounds (892, 11, 64, 34);
-    abB.setBounds (844, 11, 38, 34);
-    abA.setBounds (782, 11, 52, 34);
-    keyQ = { 756.0f, 20.0f, 16.0f, 16.0f };
+    // right-hand cluster ends flush with the payload column (x 1084)
+    keyE = { 1068.0f, 20.0f, 16.0f, 16.0f };
+    saveButton.setBounds (994, 11, 64, 34);
+    abB.setBounds (946, 11, 38, 34);
+    abA.setBounds (884, 11, 52, 34);
+    keyQ = { 858.0f, 20.0f, 16.0f, 16.0f };
 
     // drum column
     drumCard = { 16.0f, 56.0f, 196.0f, 96.0f };
@@ -978,8 +978,6 @@ void Content::paintTopBar (juce::Graphics& g)
 
     drawKeycap (g, keyQ, "Q");
     drawKeycap (g, keyE, "E");
-    text (g, "DESIGNED BY", f.mono (8.0f), Palette::sub, designedTop.withHeight (12.0f), juce::Justification::centredRight);
-    text (g, "Later Works", f.serif (18.0f), Palette::text, designedTop.withTrimmedTop (12.0f), juce::Justification::centredRight);
 }
 
 void Content::paintDrumColumn (juce::Graphics& g)
