@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build SnareStack on your Mac and install it into ~/Library/Audio/Plug-Ins.
+# Build shellShoK.vst on your Mac and install it into ~/Library/Audio/Plug-Ins.
 #
 #   ./build-mac.sh              build + install the AU and VST3 for your user
 #   ./build-mac.sh --installer  also make an installer .pkg in ./dist
@@ -15,19 +15,19 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)"
 
 # sign the installed copies (needed on Apple Silicon) and refresh the AU cache
-for b in "$HOME/Library/Audio/Plug-Ins/Components/SnareStack.component" "$HOME/Library/Audio/Plug-Ins/VST3/SnareStack.vst3"; do
+for b in "$HOME/Library/Audio/Plug-Ins/Components/shellShoK.component" "$HOME/Library/Audio/Plug-Ins/VST3/shellShoK.vst3"; do
     [ -d "$b" ] && codesign --force --deep --sign - "$b"
 done
 killall -9 AudioComponentRegistrar 2>/dev/null || true
 
 echo
 echo "Checking the Audio Unit the way Logic does..."
-if auval -v aufx Sstk Snst >/tmp/snarestack-auval.txt 2>&1; then
-    echo "  passed — open Logic Pro and find SnareStack under Audio Units > SnareStack"
+if auval -v aufx Sshk Ltwk >/tmp/shellshok-auval.txt 2>&1; then
+    echo "  passed — open Logic Pro and find shellShoK under Audio Units > Later Works"
 else
-    echo "  auval reported a problem; details in /tmp/snarestack-auval.txt"
+    echo "  auval reported a problem; details in /tmp/shellshok-auval.txt"
 fi
 
 if [ "${1:-}" = "--installer" ]; then
-    packaging/make_installer.sh build/SnareStack_artefacts/Release dist
+    packaging/make_installer.sh build/ShellShok_artefacts/Release dist
 fi

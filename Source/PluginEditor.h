@@ -1,137 +1,227 @@
 #pragma once
 
+// shellShoK.vst — editor. Designed by Later Works.
+// The whole UI is laid out on a fixed 1100 x 720 canvas (Content) that the editor scales,
+// so the window can be resized freely while keeping the design pixel-exact.
+
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 
-namespace snarestack
+namespace shellshok
 {
 
-namespace Colours
+namespace Palette
 {
-    const juce::Colour bg        { 0xff15161a };
-    const juce::Colour panel     { 0xff1e2026 };
-    const juce::Colour panelEdge { 0xff2c2f38 };
-    const juce::Colour text      { 0xffdcdee3 };
-    const juce::Colour dim       { 0xff868b98 };
-    const juce::Colour accent    { 0xffff7a2f }; // samples / hits
-    const juce::Colour detect    { 0xff3fcfc6 }; // detector
+    const juce::Colour carbon  { 0xff111113 };
+    const juce::Colour panel   { 0xff0b0b0c };
+    const juce::Colour lime    { 0xffc2fe0c };
+    const juce::Colour green   { 0xff22e04b };
+    const juce::Colour cryo    { 0xff5200ff };
+    const juce::Colour cryoTxt { 0xffb99cff };
+    const juce::Colour chrome  { 0xffc8c8cc };
+    const juce::Colour steel   { 0xff2a2a2f };
+    const juce::Colour disc    { 0xff1c1c20 };
+    const juce::Colour dead    { 0xff161618 };
+    const juce::Colour text    { 0xffffffff };
+    const juce::Colour sub     { 0xff8e8e8e };
+    const juce::Colour micro   { 0xff6b6b70 };
 }
 
-class StackLook final : public juce::LookAndFeel_V4
+// Embedded fonts (OFL): Archivo Expanded Black, Martian Mono Condensed, Big Shoulders, Playfair.
+struct Fonts
 {
-public:
-    StackLook();
-    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
-                           float startAngle, float endAngle, juce::Slider&) override;
-    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
-    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
-    juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+    static const Fonts& get();
+    juce::Font wide (float h) const;                  // Archivo Expanded Black
+    juce::Font mono (float h, int weight = 0) const;  // Martian Mono Condensed: 0 regular, 1 semibold, 2 extrabold
+    juce::Font shoulders (float h) const;             // Big Shoulders Display Black (wordmark)
+    juce::Font serif (float h) const;                 // Playfair Italic ("Later Works")
+private:
+    Fonts();
+    juce::Typeface::Ptr tWide, tMono[3], tShoulders, tSerif;
 };
 
-// Rotary knob with a caption above and the current value below.
+class ShokLook final : public juce::LookAndFeel_V4
+{
+public:
+    ShokLook();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
+                           float startAngle, float endAngle, juce::Slider&) override;
+    juce::Font getPopupMenuFont() override;
+    void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
+};
+
+// Small flat button whose look is a lambda (keeps the many one-off buttons compact).
+class FlatButton final : public juce::Button
+{
+public:
+    using Painter = std::function<void (juce::Graphics&, juce::Rectangle<float>, bool over, bool down, bool on)>;
+    FlatButton (const juce::String& name, Painter p) : juce::Button (name), painter (std::move (p)) {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override { painter (g, getLocalBounds().toFloat(), over, down, getToggleState()); }
+    Painter painter;
+};
+
+// Rotary knob with label + value under it.
 class Knob final : public juce::Component
 {
 public:
-    Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& caption,
-          juce::Colour colour = Colours::accent);
+    Knob (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& label, float size);
+    void paint (juce::Graphics&) override;
     void resized() override;
-
     juce::Slider slider;
-
 private:
-    juce::Label caption, value;
+    juce::String label;
+    float knobSize;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
-// A small round on/off button.
-class PowerButton final : public juce::ToggleButton
+// Black value bar ("LVL  0.0") that you drag sideways — used on the layer cards.
+class BarSlider final : public juce::Slider
 {
 public:
-    explicit PowerButton (juce::Colour c) : colour (c) {}
-    void paintButton (juce::Graphics&, bool over, bool down) override;
-
-private:
-    juce::Colour colour;
-};
-
-// Scrolling view of the detection band level with hit markers and the floor line.
-class DetectionDisplay final : public juce::Component
-{
-public:
-    explicit DetectionDisplay (SnareStackProcessor& p);
-    void push (const DisplayPoint* pts, int n);
+    BarSlider (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& label);
     void paint (juce::Graphics&) override;
-
+    juce::Colour bg = juce::Colours::black, ink = juce::Colours::white, fill = Palette::green;
 private:
-    SnareStackProcessor& proc;
-    std::vector<DisplayPoint> history;
-    int writePos = 0;
+    juce::String label;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
-class SlotStrip final : public juce::Component,
+// Big horizontal fader (ORIGINAL / SAMPLES).
+class FaderBar final : public juce::Slider
+{
+public:
+    FaderBar (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& label, juce::Colour fill);
+    void paint (juce::Graphics&) override;
+private:
+    juce::String label;
+    juce::Colour fillColour;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+// MIDI note readout you drag up/down.
+class NoteSlider final : public juce::Slider
+{
+public:
+    explicit NoteSlider (juce::AudioProcessorValueTreeState&);
+    void paint (juce::Graphics&) override;
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+class LayerCard final : public juce::Component,
                         public juce::FileDragAndDropTarget
 {
 public:
-    SlotStrip (SnareStackProcessor& p, int slotIndex);
+    LayerCard (ShellShokProcessor&, int slot);
     void paint (juce::Graphics&) override;
     void resized() override;
-    void refresh();          // sample changed
-    void tick();             // called by the editor timer
-
-    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void refresh();
+    void tick();
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
-    void fileDragExit (const juce::StringArray&) override            { dragOver = false; repaint(); }
-    void filesDropped (const juce::StringArray& files, int, int) override;
-
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
+    void mouseUp (const juce::MouseEvent&) override;
 private:
     void showMenu();
     void loadFile (const juce::File&);
-
-    SnareStackProcessor& proc;
+    juce::Colour cardColour() const;
+    ShellShokProcessor& proc;
     const int index;
-    PowerButton power { Colours::accent };
+    FlatButton power;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttachment;
-    juce::TextButton nameButton;
-    Knob level, pitch, pan, length;
+    std::array<std::unique_ptr<BarSlider>, 4> bars;
+    juce::String name, tag;
     std::vector<float> peaks;
-    juce::Rectangle<int> waveArea;
-    std::unique_ptr<juce::FileChooser> chooser;
-    int lastTriggerCount = 0;
+    bool hasAudio = false, dragOver = false;
+    int lastTrigger = 0;
     float flash = 0.0f;
-    bool dragOver = false;
+    std::unique_ptr<juce::FileChooser> chooser;
 };
 
-class SnareStackEditor final : public juce::AudioProcessorEditor,
-                               public juce::Timer
+class Content final : public juce::Component,
+                      public juce::FileDragAndDropTarget
 {
 public:
-    explicit SnareStackEditor (SnareStackProcessor&);
-    ~SnareStackEditor() override;
-
+    explicit Content (ShellShokProcessor&);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void tick();
+    bool keyPressed (const juce::KeyPress&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint (dropCard.toNearestInt()); }
+    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint (dropCard.toNearestInt()); }
 
 private:
-    void timerCallback() override;
+    void paintTopBar (juce::Graphics&);
+    void paintDrumColumn (juce::Graphics&);
+    void paintImpact (juce::Graphics&);
+    void paintWaveStrip (juce::Graphics&);
+    void paintPayloadHeader (juce::Graphics&);
+    void paintBlend (juce::Graphics&);
+    void selectDrum (int d);
+    void showPresetMenu();
+    void savePreset();
 
-    SnareStackProcessor& proc;
-    StackLook look;
+    ShellShokProcessor& proc;
 
-    DetectionDisplay display;
-    Knob sens, floor, retrig, hpf, lpf, kickRej, hatRej;
-    juce::TextButton listenButton { "Listen" };
+    // top bar
+    FlatButton prevPreset, nextPreset, presetLabel, abA, abB, saveButton;
+    juce::Rectangle<float> pillLime, pillPreset, pillHits, pillLatency, keyQ, keyE, designedTop;
+
+    // drum column
+    std::array<std::unique_ptr<FlatButton>, numDrums> drumButtons;
+    std::array<std::unique_ptr<FlatButton>, numDrums> presetRows;
+    juce::Rectangle<float> drumCard, keyW, keyS, presetsHeader, dropCard;
+    bool dropHover = false;
+
+    // impact
+    FlatButton listenButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> listenAttachment;
+    juce::Rectangle<float> impactCard, display, waveStrip;
+    std::vector<std::unique_ptr<Knob>> detectKnobs;
+    juce::Image dotMatrix;
 
-    std::array<std::unique_ptr<SlotStrip>, numSlots> strips;
+    // payload
+    std::array<std::unique_ptr<LayerCard>, numSlots> cards;
 
-    Knob dry, wet, dyn, align, midiNote;
+    // blend
+    std::unique_ptr<FaderBar> faderDry, faderWet;
+    std::vector<std::unique_ptr<Knob>> blendKnobs;
+    NoteSlider noteSlider;
+    FlatButton learnButton;
+    juce::Rectangle<float> blendStrip, meterArea, designedBottom;
 
-    juce::Rectangle<int> detectPanel, layersPanel, mixPanel;
-    int lastHitCount = 0, lastSlotsVersion = -1;
-    float ledLevel = 0.0f;
+    // live state
+    std::vector<DisplayPoint> history;
+    int historyWrite = 0;
     std::vector<DisplayPoint> scratch;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SnareStackEditor)
+    int lastHitCount = 0, lastSlotsVersion = -1, lastPresetVersion = -1;
+    float pulse = 0.0f;
+    double lastHitTime = -100.0;
+    float meter[2] {};
+    int velocities[16] {};
+    juce::String learnMessage;
+    double learnMessageUntil = 0.0;
+    std::unique_ptr<juce::FileChooser> chooser;
 };
 
-} // namespace snarestack
+class ShellShokEditor final : public juce::AudioProcessorEditor,
+                              public juce::Timer
+{
+public:
+    explicit ShellShokEditor (ShellShokProcessor&);
+    ~ShellShokEditor() override;
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void timerCallback() override;
+
+private:
+    ShokLook look;
+    Content content;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShellShokEditor)
+};
+
+} // namespace shellshok

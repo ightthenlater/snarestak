@@ -1,166 +1,130 @@
-# SnareStack
+# shellShoK.vst
 
-A drum-replacement / drum-enhancement plugin in the spirit of Slate Trigger, focused on snare.
-Put it on a snare track: it detects every hit, fires up to **four layered samples** on each one
-(sample-accurately lined up with the original so nothing phases), and lets you **blend the layers
-with the original track**. Every detected hit is also sent out as **MIDI**, so it doubles as a
-snare-to-MIDI converter.
+**Drum trigger for kick, snare, rack tom and floor tom. Designed by Later Works.**
 
-![SnareStack](docs/screenshot.png)
+Put shellShoK on a drum track: it detects every hit, fires up to **four layered one-shots** on each
+one (lined up to the sample so nothing phases), and lets you **blend the layers with the original**.
+Every hit also goes out as **MIDI**. Pick the drum and the detector, filters, MIDI note and
+factory samples all switch to suit it.
 
-**For macOS**: an **Audio Unit** for Logic Pro (and GarageBand, MainStage), a **VST3** for other
-Mac DAWs (Ableton Live, Reaper, Studio One, Cubase, Bitwig…), and a standalone app. One universal
-build runs natively on Apple Silicon and Intel Macs, macOS 11 Big Sur or later. Built with JUCE 9.
+![shellShoK.vst](docs/screenshot.png)
+
+**For macOS**: an **Audio Unit** for Logic Pro (and GarageBand, MainStage), a **VST3** for other Mac
+DAWs, and a standalone app. Universal build, Apple Silicon + Intel, macOS 11 or later.
 
 ---
 
-## Getting it onto your Mac
+## Install
 
-### Option A — let GitHub build the installer (no developer tools needed)
+1. Download the **shellShoK-mac** artifact from the latest run in the repo's **Actions** tab (or a
+   Release). Inside is `shellShoK-0.2.0-mac.pkg`.
+2. Double-click it. It isn't notarized by Apple, so the first time macOS blocks it: open
+   **System Settings → Privacy & Security**, click **Open Anyway**, and run it again. It installs:
+   - `/Library/Audio/Plug-Ins/Components/shellShoK.component` (AU, for Logic)
+   - `/Library/Audio/Plug-Ins/VST3/shellShoK.vst3`
+   - `/Applications/shellShoK.app`
+3. In Logic: **Audio Units → Later Works → shellShoK**. If it's missing, open
+   **Logic Pro → Settings → Plug-in Manager** and **Reset & Rescan Selection**.
 
-1. Create a new (private is fine) repository on GitHub and upload this whole folder to it,
-   including the hidden `.github` folder.
-2. Open the repo's **Actions** tab. *Build SnareStack for Mac* runs automatically (or click
-   **Run workflow**). It takes about 15 minutes, and checks the Audio Unit with Apple's `auval`
-   validator, the same check Logic runs before it loads a plugin.
-3. Download the **SnareStack-mac** artifact from the bottom of the run page. Inside is
-   `SnareStack-0.1.0-mac.pkg`.
-4. Double-click the `.pkg`. Because it isn't notarized by Apple, macOS will block it the first
-   time: open **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, and
-   run the installer again. It installs:
-   - `/Library/Audio/Plug-Ins/Components/SnareStack.component` (AU, for Logic)
-   - `/Library/Audio/Plug-Ins/VST3/SnareStack.vst3`
-   - `/Applications/SnareStack.app` (standalone)
+> Upgrading from SnareStack: shellShoK is a new plugin (new name and IDs), so it installs next to
+> SnareStack. Old projects keep using SnareStack; delete `SnareStack.component` / `.vst3` from the
+> Plug-Ins folders when you no longer need it.
 
-(Push a tag like `v0.1.0` and the workflow also attaches the installer to a GitHub Release.)
-
-### Option B — build it on your own Mac
-
-Install Apple's command line tools (`xcode-select --install`) and CMake (`brew install cmake`), then
-in this folder run:
-
-```bash
-./build-mac.sh              # builds and installs into ~/Library/Audio/Plug-Ins, then runs auval
-./build-mac.sh --installer  # same, plus an installer .pkg in ./dist
-```
-
-To uninstall, delete `SnareStack.component` and `SnareStack.vst3` from the `Plug-Ins` folders
-above (and from `~/Library/Audio/Plug-Ins` if you used Option B).
-
-### First time in Logic Pro
-
-Open Logic — it scans new Audio Units at launch. Insert SnareStack on your snare track from
-**Audio Units → SnareStack → SnareStack**. If it's missing or marked as failed, open
-**Logic Pro → Settings → Plug-in Manager**, select SnareStack, and click
-**Reset & Rescan Selection**.
+To build it yourself: `xcode-select --install`, `brew install cmake`, then `./build-mac.sh`
+(add `--installer` for a .pkg in `./dist`).
 
 ---
 
 ## Using it
 
-1. Insert SnareStack on your **snare track** (or a snare bus). Out of the box, layer 1 ("Crack")
-   and layer 2 ("Fat") are on, and the original is blended with them.
-2. Watch the **Detection** display while the track plays. Each hit should get one orange marker.
-   - Missing quiet hits / ghost notes → turn **Sensitivity** up or lower **Floor**.
-   - Triggering on bleed → raise **Floor** (the dashed line) above the bleed, or narrow the band
-     with **Low Cut** / **High Cut**. Press **Listen** to hear exactly what the detector hears.
-   - Double triggers on one hit → raise **Retrigger**. For fast rolls, lower it (~35–40 ms) and
-     raise Sensitivity.
-3. Pick sounds per layer: click the name for the built-in snares (Crack, Fat, Tight, Rimshot) or
-   **Load sample file…**, or just **drag a WAV/AIFF/FLAC onto a layer**. User samples are trimmed of
-   leading silence and normalized, so they start right on the hit and are easy to balance.
-4. Shape each layer with **Level**, **Pitch** (±12 semitones), **Pan** and **Length** (shortens and
-   fades the sample — handy for tightening a long sample).
-5. Blend: **Original** is your snare track, **Samples** is the sum of the layers. Go 100% samples for
-   replacement, or keep the original up and tuck the layers underneath for enhancement.
-   **Dynamics** decides how much the samples follow the drummer's playing (0% = every hit identical,
-   100% = same dB swings as the original).
-6. **Align** nudges the samples ±5 ms against the original. It's already sample-accurate, but if a
-   layer's own transient is late (a sample with a soft attack) you can tighten it here — flip between
-   settings and listen for the fullest, least "phasey" sound.
+1. **Pick the drum** (left column, or **W / S**): KICK (C1·36), SNARE (D1·38), RACK TOM (C2·48),
+   FLOOR TOM (G1·43). Each preset sets the detection band, sensitivity, floor, retrigger, bleed
+   rejection and MIDI note, and loads that drum's **close** one-shot on layer A and **room** one-shot
+   on layer B.
+2. Play the track and watch the impact display: **LOCKED** + **HIT DETECTED!** on each hit, with violet
+   lines on the waveform strip.
+3. Press **LEARN** (or **L**) and play ~8 bars: shellShoK sets the Floor from what it hears, just
+   under the quiet hits and above the bleed.
+4. Fine-tune with the detect knobs if needed:
+   - missed quiet hits → **SENS** up or **FLOOR** down
+   - triggering on other drums → **FLOOR** up, **KICK REJ** / **HAT REJ** up, or narrow **LO CUT / HI CUT**;
+     **LISTEN** lets you hear what the detector hears
+   - double triggers → **RETRIG** up
+5. **PAYLOAD**: four layers. Click a layer's name to load a file, a factory one-shot or a synth snare,
+   or **drag WAVs** onto a layer (dropped onto the DROP WAVS card they fill the next free layer).
+   Each layer has **LVL, PIT** (±12 st), **PAN, LEN** (shortens + fades).
+6. **BLEND**: **ORIGINAL** vs **SAMPLES**. **DYNAMICS** sets how much the samples follow the
+   playing, **ALIGN** nudges the samples ±5 ms, **DRIVE** saturates the samples.
+7. **A / B** keeps two complete settings to flip between. **SAVE** stores a preset (with samples) in
+   `~/Music/Later Works/shellShoK/Presets`; **Q / E** or ◀ ▶ step through factory + your presets.
 
-**Latency:** the plugin reports ~19 ms to the host so it can line samples up with the original.
-Logic (and every other Mac DAW) compensates this automatically during playback and bouncing.
-Logic's **Low Latency Mode** bypasses plugins with that much delay, so leave it off while mixing,
-and don't monitor through SnareStack while recording.
+**Latency:** shellShoK reports ~25 ms so it can line samples up with the original. Logic compensates
+automatically; leave **Low Latency Mode** off while mixing and don't monitor through it while recording.
 
-### MIDI out
+**MIDI out:** each hit is a note on channel 10 with velocity from the hit's level. Logic and Ableton
+don't pass MIDI out of audio effects; Reaper, Bitwig, Cubase and Studio One can (use the VST3).
 
-Each hit is sent as a note (default 38, GM snare) on MIDI channel 10, with velocity from the hit's
-level, lined up with the original. Use it to drive any drum sampler, or to print the snare part as
-MIDI. **Logic Pro and Ableton Live don't pass MIDI out of audio effects**, so in those, use the
-built-in layers. On the Mac, Reaper, Bitwig, Cubase and Studio One can route it (use the VST3).
+### Keyboard
+
+| Key | Does |
+|---|---|
+| W / S | previous / next drum |
+| Q / E | previous / next preset |
+| L | Learn |
 
 ---
 
-## Controls
+## Factory samples
 
-| Section | Control | What it does |
+Drop your one-shots into `Samples/` with these names and they're compiled into the plugin
+(see `Samples/README.md`):
+
+| Drum | Close (layer A) | Room (layer B) |
 |---|---|---|
-| Detection | Sensitivity | How sharp a jump in level counts as a hit (higher = more sensitive) |
-| | Floor | Ignore anything quieter than this (shown as the dashed line) |
-| | Retrigger | Minimum gap between hits |
-| | Low Cut / High Cut | The frequency band the detector listens to |
-| | Kick Reject | Ignores "hits" that are louder below Low Cut than inside the band (kick bleed). 0% = off |
-| | Hat Reject | Ignores "hits" that are much louder above High Cut than inside the band (hi-hat bleed). 0% = off |
-| | Listen | Outputs the detection band so you can hear what's being analysed |
-| Layers ×4 | On, Level, Pitch, Pan, Length | Per-layer sample settings; click the name to change the sample |
-| Blend | Original / Samples | Level of your track and of the summed layers |
-| | Dynamics | How much sample levels follow the original hit levels |
-| | Align | Shift samples ±5 ms relative to the original |
-| | MIDI Note | Note number sent for each hit |
+| Kick | `kick.wav` | `kick_room.wav` |
+| Snare | `snare.wav` | `snare_room.wav` |
+| Rack tom | `racktom.wav` | `racktom_room.wav` |
+| Floor tom | `floortom.wav` | `floortom_room.wav` |
+
+Any slot without a file uses a built-in synthesized sound (shown as SYNTH on the layer).
 
 ---
 
 ## How the detection works
 
-`Source/TransientDetector.h` (header-only, no JUCE dependency):
+`Source/TransientDetector.h`, header-only:
 
-1. The input is band-limited by a 4th-order high-pass and low-pass (Low Cut / High Cut).
-2. Every 2 ms the detector measures the energy of the *first-differenced* band signal — this
-   emphasises the stick impact and wires over the ringing drum body, so a new hit stands out even
-   on top of the previous hit's tail. A hit is a jump of at least the threshold over the average of
-   the preceding hops, above the Floor.
-3. The energy just below and just above the band is measured too; a "hit" dominated by those is
-   kick or hat bleed and is rejected.
-4. The onset is refined to the sample from a 1 ms envelope, corrected for the filters' group
-   delay, and reported a bounded time later — which is why the plugin can report a fixed latency
-   and start each sample exactly where the original hit leaves the plugin.
+1. The input is band-limited (4th-order Low Cut / High Cut, set per drum).
+2. Every 2 ms it measures the band's attack energy and compares it with the recent past. Snare uses
+   the differenced signal (stick + wires); kick and toms use the band energy compared against the
+   loudest point of the last cycle, so a long low ring doesn't retrigger.
+3. Energy below and above the band is checked too, so kick/hat bleed is rejected.
+4. The onset is refined to the sample and corrected for the filters' delay (tuned per drum), which is
+   why the samples land on the original hit.
 
 ## Tests
 
-Two test programs are included and run on every Mac build (`ctest`), followed by Apple's `auval`
-Audio Unit validator and pluginval:
+Run on every Mac build (`ctest`), followed by Apple's `auval` and pluginval:
 
-- `tests/detector_test.cpp` — synthesizes snare-mic tracks with ghost notes, kick and hi-hat bleed,
-  human timing and room noise at 44.1/48/96 kHz, plus a 32nd-note roll. On the groove: all main hits
-  detected, no false triggers once Floor is set above the bleed, every ghost note that isn't buried
-  under a kick detected (≥89%), onset timing mean ≈0.2 ms / worst ≤0.6 ms. On the roll (with
-  Sensitivity raised): 46–48 of 48 strokes, worst timing ≈3 ms.
-- `tests/host_test.cpp` — drives the real plugin processor: the original passes through bit-exact
-  (just delayed by the reported latency), triggered samples land on the original hits (mean ≈0.2 ms,
-  worst ≤1.4 ms), MIDI notes line up, sample levels track the original's dynamics, Align works, user
-  WAVs load at any sample rate, and all settings and sample choices restore from a saved project.
-  Configure with `-DSNARESTACK_BUILD_HOST_TEST=ON` to build it.
+- `tests/detector_test.cpp`: synthetic snare grooves with ghost notes, bleed, rolls, at 44.1/48/96 kHz.
+- `tests/host_test.cpp`: the real plugin, per drum preset on tracks with bleed from the other drums.
+  Current results: kick, snare and rack tom 15/15 hits, no false triggers, worst timing ≤1.3 ms;
+  floor tom 14/15 with worst timing 2.6 ms (see limitations). The original passes through bit-exact,
+  dynamics follow the playing (r ≈ 0.99), Align/Drive, user WAVs, Learn, A/B, presets and saved
+  projects are checked, and the interface is rendered for each drum.
 
-## Known limitations (v0.1)
+## Known limitations (v0.2)
 
-- A ghost note that lands at the same moment as a kick can be rejected as kick bleed. Turn
-  **Kick Reject** down if you need those.
-- Very fast buzz rolls, where each stroke is barely louder than the ring of the previous one, may
-  need Sensitivity near max and a short Retrigger, and can still drop strokes.
-- User samples are stored as file paths in your project. If you move or delete a sample file, the
-  layer shows "Missing: …" — reload it from its new location.
-- One velocity layer per slot (no round-robin or velocity-switched sample sets yet).
-- The dynamics reference is the loudest recent hit, so the first couple of hits of a song may play a
-  bit louder until it has heard a full-strength hit.
-- The audio engine was tested headlessly; the Mac builds come from the workflow and haven't been run
-  in Logic by me yet — please report anything odd.
-- Not notarized by Apple (that needs a paid Apple Developer account), hence the one-time
-  **Open Anyway** step.
+- Floor tom: a quiet hit that lands right on the ring of a louder one can be missed, and timing can
+  be up to ~3 ms off (it's an ~85 Hz drum: one cycle is 12 ms). Use **ALIGN** if it sounds soft.
+- Logic and Ableton can't use the MIDI out (see above).
+- User samples are stored as file paths; if you move them the layer shows MISSING.
+- One sample per layer (no velocity layers / round robin yet).
+- Not notarized by Apple, hence the one-time **Open Anyway** step.
 
 ## Licensing
 
-SnareStack's own code is yours to use. It's built on JUCE, which is dual-licensed (AGPLv3 or a
-commercial JUCE license) — fine for personal use; check JUCE's terms before distributing or
-selling it. The built-in snares are synthesized in code, so there are no sample-license issues.
+shellShoK's own code is yours. It's built on JUCE (AGPLv3 or commercial JUCE license — fine for
+personal use; check JUCE's terms before selling it). The interface fonts (Archivo, Martian Mono,
+Big Shoulders, Playfair) are under the SIL Open Font License; their licenses are in
+`Resources/Fonts/`. Built-in fallback sounds are synthesized in code.

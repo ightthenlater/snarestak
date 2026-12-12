@@ -1,26 +1,26 @@
 #!/bin/bash
-# Builds SnareStack-<version>-mac.pkg: installs the AU (Logic Pro), the VST3 and the
+# Builds shellShoK-<version>-mac.pkg: installs the AU (Logic Pro), the VST3 and the
 # standalone app for all users. Run from the repository root after building:
 #
 #   packaging/make_installer.sh [artefacts dir] [output dir] [version]
 #
 set -euo pipefail
 
-ART="${1:-build/SnareStack_artefacts/Release}"
+ART="${1:-build/ShellShok_artefacts/Release}"
 OUT="${2:-dist}"
-VERSION="${3:-0.1.0}"
+VERSION="${3:-0.2.0}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-for f in "$ART/AU/SnareStack.component" "$ART/VST3/SnareStack.vst3"; do
+for f in "$ART/AU/shellShoK.component" "$ART/VST3/shellShoK.vst3"; do
     [ -d "$f" ] || { echo "missing $f (build first)"; exit 1; }
 done
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE" "$STAGE.plist"' EXIT
 mkdir -p "$STAGE/Library/Audio/Plug-Ins/Components" "$STAGE/Library/Audio/Plug-Ins/VST3" "$STAGE/Applications"
-cp -R "$ART/AU/SnareStack.component" "$STAGE/Library/Audio/Plug-Ins/Components/"
-cp -R "$ART/VST3/SnareStack.vst3" "$STAGE/Library/Audio/Plug-Ins/VST3/"
-[ -d "$ART/Standalone/SnareStack.app" ] && cp -R "$ART/Standalone/SnareStack.app" "$STAGE/Applications/"
+cp -R "$ART/AU/shellShoK.component" "$STAGE/Library/Audio/Plug-Ins/Components/"
+cp -R "$ART/VST3/shellShoK.vst3" "$STAGE/Library/Audio/Plug-Ins/VST3/"
+[ -d "$ART/Standalone/shellShoK.app" ] && cp -R "$ART/Standalone/shellShoK.app" "$STAGE/Applications/"
 
 # Ad-hoc signature: required for plugins to load on Apple Silicon. (Not notarized:
 # macOS will ask you to allow the installer the first time — see the README.)
@@ -39,10 +39,10 @@ done
 mkdir -p "$OUT"
 pkgbuild --root "$STAGE" \
          --component-plist "$STAGE.plist" \
-         --identifier com.snarestack.installer \
+         --identifier net.laterworks.shellshok.installer \
          --version "$VERSION" \
          --install-location / \
          --scripts "$HERE/scripts" \
-         "$OUT/SnareStack-$VERSION-mac.pkg"
+         "$OUT/shellShoK-$VERSION-mac.pkg"
 
-echo "Built $OUT/SnareStack-$VERSION-mac.pkg"
+echo "Built $OUT/shellShoK-$VERSION-mac.pkg"
